@@ -15,6 +15,11 @@ readonly NTP_CONF_SRC="/share/YOURCUSTOMPATH/ntp.conf"
 readonly NTP_CONF_DEST="/etc/config/ntp.conf"
 # Seconds to wait after starting ntpd before checking it is still running
 readonly NTPD_CHECK_DELAY=5
+# Initial ntpdate attempts and the seconds between them (the network may not be up yet at boot)
+readonly NTPDATE_ATTEMPTS=6
+readonly NTPDATE_RETRY_DELAY=10
+# Time-sync programs whose cron jobs get commented out
+readonly CRON_TIME_CMDS="hwclock|ntpdate|adjust_time"
 
 # Full paths of the QNAP binaries this script calls
 readonly CRONTAB_BIN="/usr/bin/crontab"
@@ -27,7 +32,7 @@ readonly CROND_INIT="/etc/init.d/crond.sh"
 
 # Trap to ensure cleanup on exit or interrupt
 cleanup() {
-    [[ -n $TMPCRONTAB ]] && rm -f "$TMPCRONTAB"
+    rm -f "$TMPCRONTAB"
 }
 trap cleanup EXIT
 
@@ -76,7 +81,13 @@ safely_stop_processes() {
 disable_cron_time_sync() {
     log "Disabling cron-based time sync jobs..."
     if "$CRONTAB_BIN" -l > "$TMPCRONTAB"; then
-        sed -i -E 's/^[^#]*(hwclock|ntpdate|adjust_time)/# &/' "$TMPCRONTAB"
+        # Only match the program name as a whole word (optionally with a path, e.g. /sbin/hwclock)
+        # on uncommented lines, so unrelated jobs that merely contain these words are left alone.
+        local pattern="(^|[[:space:];&|/])($CRON_TIME_CMDS)([[:space:];&|]|\$)"
+        local count
+        count="$(grep -v -E '^[[:space:]]*#' "$TMPCRONTAB" | grep -c -E "$pattern" || true)"
+        sed -i -E "/^[[:space:]]*#/!{\\%$pattern%s/^/# /;}" "$TMPCRONTAB"
+        log "Commented out $count cron job(s)."
         cp "$TMPCRONTAB" /etc/config/crontab
         "$CRONTAB_BIN" "$TMPCRONTAB"
     else
@@ -86,15 +97,24 @@ disable_cron_time_sync() {
 
 sync_system_and_hwclock() {
     log "Setting system time from hardware clock..."
-    "$HWCLOCK_BIN" -s
-
-    log "Syncing system time with NTP server: $NTP_SERVER..."
-    if "$NTPDATE_BIN" -b -p 5 -t 2 "$NTP_SERVER"; then
-        log "Writing synchronized system time back to hardware clock..."
-        "$HWCLOCK_BIN" -w
-    else
-        log "Warning: NTP sync failed. Skipping hwclock write."
+    if ! "$HWCLOCK_BIN" -s; then
+        log "Warning: Unable to read hardware clock. Continuing with current system time."
     fi
+
+    local attempt
+    for ((attempt = 1; attempt <= NTPDATE_ATTEMPTS; attempt++)); do
+        log "Syncing system time with NTP server: $NTP_SERVER (attempt $attempt/$NTPDATE_ATTEMPTS)..."
+        if "$NTPDATE_BIN" -b -p 5 -t 2 "$NTP_SERVER"; then
+            log "Writing synchronized system time back to hardware clock..."
+            "$HWCLOCK_BIN" -w || log "Warning: Unable to write hardware clock."
+            return 0
+        fi
+        if ((attempt < NTPDATE_ATTEMPTS)); then
+            log "NTP sync failed, retrying in ${NTPDATE_RETRY_DELAY}s..."
+            sleep "$NTPDATE_RETRY_DELAY"
+        fi
+    done
+    log "Warning: NTP sync failed after $NTPDATE_ATTEMPTS attempts. Skipping hwclock write; ntpd will keep trying."
 }
 
 setup_ntpd() {

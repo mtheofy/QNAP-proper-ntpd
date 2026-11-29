@@ -20,12 +20,14 @@ This script **disables the mockery** from QNAP’s crontab and re-establishes a 
 
 ## What it Does
 
-- Disables all QNAP-generated cron jobs related to `hwclock`, `ntpdate`, and `adjust_time`.
+- Disables QNAP-generated cron jobs that run `hwclock`, `ntpdate`, or `adjust_time` (see note below).
 - Stops all time-related daemons (`ntpdated`, `ntpd`) and kills any leftover processes.
 - Sets the system clock from the hardware clock.
-- Syncs the system time with your own NTP server.
+- Syncs the system time with your own NTP server, retrying for about a minute in case the network is not up yet.
 - Updates the hardware clock from the system clock.
 - Restarts cron and launches a proper `ntpd` daemon using your own configuration file.
+
+> **Note on cron jobs:** any uncommented crontab line that runs a program named `hwclock`, `ntpdate`, or `adjust_time` (bare or with a path, e.g. `/sbin/hwclock`) is commented out — including your own jobs, not just QNAP's. Lines that merely contain those words as part of a longer name (e.g. `my_ntpdate_wrapper.sh`) are left alone.
 
 ---
 
@@ -45,6 +47,12 @@ This script is intended to run automatically at boot using QNAP’s **autorun.sh
 
 > ℹ️ This script is aimed at advanced users. It assumes you already know how to install and configure `autorun.sh` on your QNAP device.
 
+If the network is not up when the script runs, it waits and retries the initial sync, which can take about a minute. To avoid delaying boot, start it in the background from `autorun.sh`, for example:
+
+```bash
+/share/YOURCUSTOMPATH/fix-ntp.sh >> /share/YOURCUSTOMPATH/fix-ntp.log 2>&1 &
+```
+
 ### 2. Adjust QTS Settings
 
 Inside QTS (the QNAP admin interface):
@@ -56,7 +64,7 @@ Inside QTS (the QNAP admin interface):
 This ensures QTS won't interfere with the time settings after the script runs.
 
 ### 3. Run the script
-Before rebooting execute the script and check whether it's working. Some `ntpd.conf` files cause `ntpd` to crash so check the output of `ntpq -pw`. If all goes well and `ntpd` does not die after a few minutes, you might want to try rebooting your QNAP to test whether it is properly executed at boot time. 
+Before rebooting execute the script and check whether it's working. Some `ntp.conf` files cause `ntpd` to crash so check the output of `ntpq -pw`. If all goes well and `ntpd` does not die after a few minutes, you might want to try rebooting your QNAP to test whether it is properly executed at boot time. 
 
 ---
 
