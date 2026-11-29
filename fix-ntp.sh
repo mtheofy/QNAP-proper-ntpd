@@ -56,7 +56,7 @@ check_prerequisites() {
 
     # Commands called via PATH
     local cmd
-    for cmd in sed grep cp killall pidof; do
+    for cmd in sed grep cp mkdir dirname tail killall pidof; do
         command -v "$cmd" &>/dev/null || die "Required command '$cmd' not found in PATH."
     done
 
@@ -120,6 +120,14 @@ sync_system_and_hwclock() {
 setup_ntpd() {
     log "Configuring and starting ntpd..."
     cp "$NTP_CONF_SRC" "$NTP_CONF_DEST"
+
+    # ntpd does not create the drift file's directory, so make sure it exists
+    local driftfile
+    driftfile="$(sed -n -E 's/^[[:space:]]*driftfile[[:space:]]+([^[:space:]#]+).*/\1/p' "$NTP_CONF_DEST" | tail -n 1)"
+    if [[ -n $driftfile ]]; then
+        mkdir -p "$(dirname "$driftfile")"
+    fi
+
     "$DAEMON_MGR_BIN" ntpd start "$NTPD_BIN -c $NTP_CONF_DEST"
 }
 
