@@ -33,7 +33,8 @@ This script **disables the mockery** from QNAP’s crontab and re-establishes a 
 
 ## Requirements
 
-- A working NTP server (e.g., on your LAN) that needs to be set in the `$NTP_SERVER` variable
+- One or more working NTP servers (e.g., on your LAN) set in the `NTP_SERVERS` list. The initial sync tries them in turn, starting from a random one
+- The hardware clock mode in `HWCLOCK_MODE`: `-l` if it keeps local time, `-u` if it keeps UTC
 - A valid `ntp.conf` file stored under path: such as `/share/YOURCUSTOMPATH/ntp.conf` that is set in the `$NTP_CONF_SRC` variable
 - Admin/Root access on your QNAP device
 - Familiarity with `autorun.sh` functionality

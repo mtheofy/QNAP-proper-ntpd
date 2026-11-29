@@ -8,11 +8,14 @@ set -euo pipefail
 # Configuration
 TMPCRONTAB="$(mktemp -t qnap-crontab.XXXXXX)"
 readonly TMPCRONTAB
-# Replace with your NTP server, it can be a public one e.g. 0.pool.ntp.org
-readonly NTP_SERVER="192.168.0.9"
+# Replace with your NTP servers (LAN or public, e.g. 0.pool.ntp.org). They are tried in
+# turn, starting from a random one, until one succeeds.
+readonly NTP_SERVERS=("192.168.0.9" "0.pool.ntp.org")
 # Replace with the full path where you will store your ntp.conf file
 readonly NTP_CONF_SRC="/share/YOURCUSTOMPATH/ntp.conf"
 readonly NTP_CONF_DEST="/etc/config/ntp.conf"
+# How the hardware clock keeps time: "-l" = local time, "-u" = UTC
+readonly HWCLOCK_MODE="-l"
 # Seconds to wait after starting ntpd before checking it is still running
 readonly NTPD_CHECK_DELAY=5
 # Initial ntpdate attempts and the seconds between them (the network may not be up yet at boot)
@@ -60,6 +63,10 @@ check_prerequisites() {
         command -v "$cmd" &>/dev/null || die "Required command '$cmd' not found in PATH."
     done
 
+    ((${#NTP_SERVERS[@]} > 0)) || die "NTP_SERVERS is empty. Set at least one NTP server."
+    [[ $HWCLOCK_MODE == "-l" || $HWCLOCK_MODE == "-u" ]] \
+        || die "HWCLOCK_MODE must be \"-l\" (local time) or \"-u\" (UTC), got \"$HWCLOCK_MODE\"."
+
     # Validate the config before touching anything, so a missing file
     # cannot leave the system with all time sync stopped
     [[ -f $NTP_CONF_SRC && -r $NTP_CONF_SRC ]] \
@@ -95,40 +102,75 @@ disable_cron_time_sync() {
     fi
 }
 
+# Try every server once, starting from a random one so the load is spread
+ntpdate_any_server() {
+    local count=${#NTP_SERVERS[@]}
+    local start=$((RANDOM % count))
+    local i server
+    for ((i = 0; i < count; i++)); do
+        server="${NTP_SERVERS[$(((start + i) % count))]}"
+        log "Syncing system time with NTP server: $server ..."
+        # -u: use an unprivileged source port (works even if port 123 is blocked or in use)
+        if "$NTPDATE_BIN" -u -b -p 5 -t 2 "$server"; then
+            log "NTP sync succeeded via $server"
+            return 0
+        fi
+        log "Warning: NTP sync failed via $server"
+    done
+    return 1
+}
+
 sync_system_and_hwclock() {
     log "Setting system time from hardware clock..."
-    if ! "$HWCLOCK_BIN" -s; then
+    if ! "$HWCLOCK_BIN" "$HWCLOCK_MODE" -s; then
         log "Warning: Unable to read hardware clock. Continuing with current system time."
     fi
 
     local attempt
     for ((attempt = 1; attempt <= NTPDATE_ATTEMPTS; attempt++)); do
-        log "Syncing system time with NTP server: $NTP_SERVER (attempt $attempt/$NTPDATE_ATTEMPTS)..."
-        if "$NTPDATE_BIN" -b -p 5 -t 2 "$NTP_SERVER"; then
+        log "NTP sync attempt $attempt/$NTPDATE_ATTEMPTS..."
+        if ntpdate_any_server; then
             log "Writing synchronized system time back to hardware clock..."
-            "$HWCLOCK_BIN" -w || log "Warning: Unable to write hardware clock."
+            "$HWCLOCK_BIN" "$HWCLOCK_MODE" -w || log "Warning: Unable to write hardware clock."
             return 0
         fi
         if ((attempt < NTPDATE_ATTEMPTS)); then
-            log "NTP sync failed, retrying in ${NTPDATE_RETRY_DELAY}s..."
+            log "All NTP servers failed, retrying in ${NTPDATE_RETRY_DELAY}s..."
             sleep "$NTPDATE_RETRY_DELAY"
         fi
     done
     log "Warning: NTP sync failed after $NTPDATE_ATTEMPTS attempts. Skipping hwclock write; ntpd will keep trying."
 }
 
+# Print the value of the last uncommented "<keyword> <value>" line in the installed ntp.conf
+conf_value() {
+    sed -n -E "s/^[[:space:]]*$1[[:space:]]+([^[:space:]#]+).*/\\1/p" "$NTP_CONF_DEST" | tail -n 1
+}
+
+ensure_dir() {
+    if [[ ! -d $1 ]]; then
+        log "Creating missing directory: $1"
+        mkdir -p "$1"
+    fi
+}
+
 setup_ntpd() {
     log "Configuring and starting ntpd..."
     cp "$NTP_CONF_SRC" "$NTP_CONF_DEST"
 
-    # ntpd does not create the drift file's directory, so make sure it exists
-    local driftfile
-    driftfile="$(sed -n -E 's/^[[:space:]]*driftfile[[:space:]]+([^[:space:]#]+).*/\1/p' "$NTP_CONF_DEST" | tail -n 1)"
+    # ntpd does not create the drift file's or statistics directories, so make sure they exist
+    local driftfile statsdir
+    driftfile="$(conf_value driftfile)"
     if [[ -n $driftfile ]]; then
-        mkdir -p "$(dirname "$driftfile")"
+        ensure_dir "$(dirname "$driftfile")"
+    fi
+    statsdir="$(conf_value statsdir)"
+    if [[ -n $statsdir ]]; then
+        ensure_dir "$statsdir"
     fi
 
-    "$DAEMON_MGR_BIN" ntpd start "$NTPD_BIN -c $NTP_CONF_DEST"
+    # -g: allow a large first correction instead of exiting when the clock is >1000s off
+    "$DAEMON_MGR_BIN" ntpd start "$NTPD_BIN -g -c $NTP_CONF_DEST"
 }
 
 verify_ntpd() {
