@@ -56,7 +56,7 @@ check_prerequisites() {
 
     # Commands called via PATH
     local cmd
-    for cmd in sed cp killall pidof; do
+    for cmd in sed grep cp killall pidof; do
         command -v "$cmd" &>/dev/null || die "Required command '$cmd' not found in PATH."
     done
 
