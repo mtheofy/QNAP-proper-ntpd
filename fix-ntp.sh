@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# Use only QNAP's own system tools, so the script behaves the same whether it is run
+# by hand or from autorun.sh (packages such as Entware or Container Station put their
+# own versions of common commands earlier in PATH)
+export PATH="/bin:/sbin:/usr/bin:/usr/sbin"
+
 #----------------------------------------
 # Script to disable QNAP time interference and enable proper NTP sync
 #----------------------------------------

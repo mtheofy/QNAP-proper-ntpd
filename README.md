@@ -34,10 +34,35 @@ This script **disables the mockery** from QNAP’s crontab and re-establishes a 
 ## Requirements
 
 - One or more working NTP servers (e.g., on your LAN) set in the `NTP_SERVERS` list. The initial sync tries them in turn, starting from a random one
-- The hardware clock mode in `HWCLOCK_MODE`: `-l` if it keeps local time, `-u` if it keeps UTC
+- The hardware clock mode in `HWCLOCK_MODE`: `-l` if it keeps local time, `-u` if it keeps UTC (see [Choosing `HWCLOCK_MODE`](#choosing-hwclock_mode))
 - A valid `ntp.conf` file stored under path: such as `/share/YOURCUSTOMPATH/ntp.conf` that is set in the `$NTP_CONF_SRC` variable
 - Admin/Root access on your QNAP device
 - Familiarity with `autorun.sh` functionality
+
+The script sets its own `PATH` to QNAP's system folders (`/bin:/sbin:/usr/bin:/usr/sbin`), so it always uses QNAP's built-in tools, even if Entware, Container Station or other packages provide their own versions earlier in your `PATH`.
+
+### Choosing `HWCLOCK_MODE`
+
+Compare the system time with the hardware clock read in local-time mode (this changes nothing):
+
+```bash
+date; hwclock -l -r
+```
+
+- The two times match to within a few seconds: the hardware clock keeps local time, so use `-l` (the default).
+- They differ by exactly your UTC offset (e.g. 2 hours in EET): the hardware clock keeps UTC, so use `-u`.
+
+### Versions checked against
+
+The commands and options used by the script were checked against one QNAP NAS with these versions (the full script has not yet been run end to end on it):
+
+| Component | Version |
+|-----------|---------|
+| BusyBox (`/bin/busybox`: `hwclock`, `sed`, `killall`, `pidof`, `crontab`) | 1.24.1 |
+| bash | 3.2.57 |
+| ntpd / ntpq | 4.2.8p10 |
+
+Other firmware versions may ship different tools. Check yours with `/bin/busybox | head -1`, `bash --version` and `ntpq -c version`.
 
 ---
 
